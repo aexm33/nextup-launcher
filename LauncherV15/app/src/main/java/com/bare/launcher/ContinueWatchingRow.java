@@ -49,13 +49,14 @@ final class ContinueWatchingRow extends HorizontalScrollView {
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     private static final Uri WATCH_NEXT = Uri.parse("content://android.media.tv/watch_next_program");
     private static final Uri PREVIEW = Uri.parse("content://android.media.tv/preview_program");
+    private static final String ARC_PACKAGE = "com.nuvio.tv.test";
     private static final String SOURCE_PREFIX = "com.nuvio";
     private static final int MAX_ITEMS = 20;
     private static final int MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
     private static final class Item {
         String pkg, title, subtitle, art, intent;
-        long position, duration, engaged;
+        long position, duration, order;
     }
 
     private final Activity activity;
@@ -147,14 +148,26 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         });
     }
 
+    /**
+     * Arc's own Continue Watching channel comes first, because some TVs fail on the Watch Next table.
+     * Watch Next is the fallback.
+     */
     private static List<Item> read(ContentResolver resolver) {
+        // Only Arc's package here: other Nuvio apps may publish channels that are not watch history.
+        List<Item> items = read(resolver, PREVIEW, ARC_PACKAGE, "weight");
+        return items.isEmpty()
+                ? read(resolver, WATCH_NEXT, SOURCE_PREFIX, "last_engagement_time_utc_millis")
+                : items;
+    }
+
+    private static List<Item> read(ContentResolver resolver, Uri uri, String prefix, String orderColumn) {
         List<Item> out = new ArrayList<>();
         // No selection or sort: some TV providers reject them, so filter here.
-        try (Cursor c = resolver.query(WATCH_NEXT, null, null, null, null)) {
+        try (Cursor c = resolver.query(uri, null, null, null, null)) {
             while (c != null && c.moveToNext()) {
                 Item it = new Item();
                 it.pkg = text(c, "package_name");
-                if (it.pkg == null || !it.pkg.startsWith(SOURCE_PREFIX)) continue;
+                if (it.pkg == null || !it.pkg.startsWith(prefix)) continue;
                 if ("0".equals(text(c, "browsable"))) continue;
                 it.title = text(c, "title");
                 it.intent = text(c, "intent_uri");
@@ -163,7 +176,7 @@ final class ContinueWatchingRow extends HorizontalScrollView {
                 if (it.art == null) it.art = text(c, "thumbnail_uri");
                 it.position = number(c, "last_playback_position_millis");
                 it.duration = number(c, "duration_millis");
-                it.engaged = number(c, "last_engagement_time_utc_millis");
+                it.order = number(c, orderColumn);
                 String s = text(c, "season_display_number");
                 String e = text(c, "episode_display_number");
                 it.subtitle = s != null && e != null ? "S" + s + " E" + e : "";
@@ -172,7 +185,7 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         } catch (RuntimeException ignored) {
             return Collections.emptyList();
         }
-        Collections.sort(out, (a, b) -> Long.compare(b.engaged, a.engaged));
+        Collections.sort(out, (a, b) -> Long.compare(b.order, a.order));
         return out.size() > MAX_ITEMS ? new ArrayList<>(out.subList(0, MAX_ITEMS)) : out;
     }
 
