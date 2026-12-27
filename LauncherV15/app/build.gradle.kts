@@ -11,7 +11,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.bare.launcher"
+        applicationId = "com.bare.launcher.nextup"
         minSdk        = 26
         // targetSdk = 36 to opt into Android 16 platform behaviours (and to
         // satisfy Play Store's evergreen target-API requirements). The

@@ -241,6 +241,7 @@ public class LauncherActivity extends Activity {
      *  rather than re-resolving a string-keyed lookup). */
     private android.content.SharedPreferences prefs;
 
+    private ContinueWatchingRow continueRow;
     private RecyclingShelfView shelf;
     /** v1.5.0 pull-down app drawer (vertical recycling grid). Lives directly
      *  above the home shelf in {@link #buildLayout}; GONE until the user
@@ -1408,6 +1409,8 @@ public class LauncherActivity extends Activity {
     private void setHomeChromeVisible(boolean visible) {
         View nb = netBtn;        if (nb != null) nb.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         View mb = mapperBtnView; if (mb != null) mb.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        ContinueWatchingRow cw = continueRow;
+        if (cw != null) cw.setSuppressed(!visible);
         TextView cv = clockView;
         if (cv != null) cv.setVisibility(visible ? (showClock ? View.VISIBLE : View.GONE) : View.INVISIBLE);
     }
@@ -1616,6 +1619,17 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    /** Refresh the carousel, asking for TV-listings access the first time only. */
+    private void startContinueWatching() {
+        if (continueRow == null) return;
+        if (checkSelfPermission(ContinueWatchingRow.PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !prefs.getBoolean("asked_tv_listings", false)) {
+            prefs.edit().putBoolean("asked_tv_listings", true).apply();
+            requestPermissions(new String[] { ContinueWatchingRow.PERMISSION }, 4201);
+        }
+        continueRow.start();
+    }
+
     /** Pending saved scroll index — applied as soon as appList is populated.
      *  Kept as field so the cold-start path (where appList is empty in onResume)
      *  doesn't silently drop the user's last-focused position. */
@@ -1642,6 +1656,7 @@ public class LauncherActivity extends Activity {
         restartSlideshowTimer();
         slideshowRestartAdvanceOnce();
         scheduleIdleHide();
+        startContinueWatching();
         if (pkgChangedWhilePaused) { pkgChangedWhilePaused = false; loadApps(); }
         // v1.5.x: finish the drawer teardown deferred from onPause (see
         // drawerWasOpenAtPause). Done here, not in onPause, so the app-launch
@@ -1755,6 +1770,7 @@ public class LauncherActivity extends Activity {
         // never observes a stale value during a tight resume / pause
         // race. See {@link #uiPaused} for the full rationale.
         uiPaused = true;
+        if (continueRow != null) continueRow.stop();
         stopClock();
         unregisterTimeReceiver();
         uiHandler.removeCallbacks(slideshowTick);   // stop slideshow rotation while backgrounded
@@ -1793,6 +1809,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        if (continueRow != null) continueRow.destroy();
         stopClock();
         uiHandler.removeCallbacksAndMessages(null);
         unregisterPkgReceiver();
@@ -2140,6 +2157,18 @@ public class LauncherActivity extends Activity {
         shelf.setContentDescription(getString(R.string.cd_app_shelf));
         shelf.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         root.addView(shelf);
+
+        continueRow = new ContinueWatchingRow(this, new ContinueWatchingRow.Exits() {
+            @Override public void up() { View nb = netBtn; if (nb != null) nb.requestFocus(); }
+            @Override public void down() {
+                RecyclingShelfView s = shelf;
+                if (s != null) s.requestFocusOnIndex(s.focusedIndex);
+            }
+        });
+        FrameLayout.LayoutParams cwLp = new FrameLayout.LayoutParams(MATCH, WRAP);
+        cwLp.gravity = Gravity.BOTTOM;
+        cwLp.bottomMargin = cellHpx + dp(20);
+        root.addView(continueRow, cwLp);
 
         clockView = new TextView(this);
         // v1.4.9: the rounded "pill" plate is gone — the clock floats directly
@@ -4181,6 +4210,8 @@ public class LauncherActivity extends Activity {
                             requestFocusOnIndex(boundIndex + 1, ev.getRepeatCount() > 0);
                             return true;
                         case KeyEvent.KEYCODE_DPAD_UP:
+                            ContinueWatchingRow cw = continueRow;
+                            if (cw != null && cw.hasItems()) { cw.focusRow(); return true; }
                             View nb = netBtn; if (nb != null) nb.requestFocus(); return true;
                         case KeyEvent.KEYCODE_DPAD_DOWN:
                             // v1.5.0: DOWN on a home cell pulls down the app
@@ -9902,6 +9933,7 @@ public class LauncherActivity extends Activity {
         View nb = netBtn, mb = mapperBtnView;
         RingView rv = ringView;
         if (s  != null) s .animate().alpha(target).setDuration(dur).start();
+        if (continueRow != null) continueRow.animate().alpha(target).setDuration(dur).start();
         if (nb != null) nb.animate().alpha(hide ? 0f : 0.6f).setDuration(dur).start();
         if (mb != null) mb.animate().alpha(hide ? 0f : 0.6f).setDuration(dur).start();
         if (rv != null) rv.animate().alpha(target).setDuration(dur).start();
