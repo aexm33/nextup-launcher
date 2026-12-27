@@ -2164,7 +2164,7 @@ public class LauncherActivity extends Activity {
                 RecyclingShelfView s = shelf;
                 if (s != null) s.requestFocusOnIndex(s.focusedIndex);
             }
-        });
+        }, tileWpx, bannerHpx, tileCornerPx, dp(RING_STROKE_DP));
         FrameLayout.LayoutParams cwLp = new FrameLayout.LayoutParams(MATCH, WRAP);
         cwLp.gravity = Gravity.BOTTOM;
         cwLp.bottomMargin = cellHpx + dp(20);

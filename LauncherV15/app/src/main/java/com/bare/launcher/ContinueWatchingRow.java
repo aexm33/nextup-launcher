@@ -32,8 +32,6 @@ import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -79,14 +77,25 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         }
     };
 
-    ContinueWatchingRow(Activity activity, Exits exits) {
+    private final int tileW, tileH, corner, stroke;
+
+    /** Sizes come from the app bar so both rows share one style. */
+    ContinueWatchingRow(Activity activity, Exits exits, int tileW, int tileH, int corner, int stroke) {
         super(activity);
         this.activity = activity;
         this.exits = exits;
+        this.tileW = tileW;
+        this.tileH = tileH;
+        this.corner = corner;
+        this.stroke = stroke;
         setHorizontalScrollBarEnabled(false);
         setClipToPadding(false);
-        setPadding(dp(24), dp(6), dp(24), dp(6));
+        setClipChildren(false);
+        setPadding(dp(24), dp(10), dp(24), dp(4));
         strip = new LinearLayout(activity);
+        strip.setClipChildren(false);
+        strip.setClipToPadding(false);
+        strip.setAlpha(0f); // invisible until the remote is on it
         addView(strip);
         setVisibility(GONE);
     }
@@ -136,15 +145,13 @@ final class ContinueWatchingRow extends HorizontalScrollView {
     void reload() {
         if (query.isShutdown()) return;
         if (activity.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            show(Collections.<Item>emptyList(), "TV listings access is not allowed. Allow it in Settings > Apps > "
-                    + "NextUp Launcher > Permissions.");
+            show(Collections.<Item>emptyList());
             return;
         }
         final ContentResolver resolver = activity.getContentResolver();
         query.execute(() -> {
             final List<Item> items = read(resolver);
-            final String status = items.isEmpty() ? diagnose(resolver) : "";
-            ui.post(() -> show(items, status));
+            ui.post(() -> show(items));
         });
     }
 
@@ -189,28 +196,6 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         return out.size() > MAX_ITEMS ? new ArrayList<>(out.subList(0, MAX_ITEMS)) : out;
     }
 
-    /** Says what the TV provider lets us see, so an empty row can be explained. */
-    private static String diagnose(ContentResolver resolver) {
-        return "No Nuvio titles found.\nWatch Next: " + count(resolver, WATCH_NEXT)
-                + "\nChannels: " + count(resolver, PREVIEW);
-    }
-
-    private static String count(ContentResolver resolver, Uri uri) {
-        try (Cursor c = resolver.query(uri, null, null, null, null)) {
-            if (c == null) return "not available on this TV";
-            int total = 0;
-            Set<String> apps = new TreeSet<>();
-            while (c.moveToNext()) {
-                total++;
-                String pkg = text(c, "package_name");
-                if (pkg != null) apps.add(pkg);
-            }
-            return total + " entries " + apps;
-        } catch (RuntimeException e) {
-            return "error " + e.getClass().getSimpleName();
-        }
-    }
-
     private static String text(Cursor c, String column) {
         int i = c.getColumnIndex(column);
         if (i < 0 || c.isNull(i)) return null;
@@ -223,86 +208,93 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         return i < 0 || c.isNull(i) ? 0 : c.getLong(i);
     }
 
-    private void show(List<Item> items, String status) {
-        StringBuilder sig = new StringBuilder(status);
+    private void show(List<Item> items) {
+        StringBuilder sig = new StringBuilder();
         for (Item it : items) {
             sig.append(it.intent).append('|').append(it.position).append('|').append(it.art).append('\n');
         }
-        if (sig.toString().equals(shownSignature) && hasItems()) return;
+        if (sig.toString().equals(shownSignature)) return;
         shownSignature = sig.toString();
         View focused = strip.getFocusedChild();
         int focusIndex = focused == null ? -1 : strip.indexOfChild(focused);
         strip.removeAllViews();
         for (Item it : items) strip.addView(card(it));
-        if (items.isEmpty()) strip.addView(statusCard(status));
         applyVisibility();
         if (focusIndex >= 0) {
-            strip.getChildAt(Math.min(focusIndex, strip.getChildCount() - 1)).requestFocus();
+            if (items.isEmpty()) exits.down();
+            else strip.getChildAt(Math.min(focusIndex, items.size() - 1)).requestFocus();
         }
     }
 
-    private View statusCard(String status) {
-        TextView t = new TextView(activity);
-        t.setText(status);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(12);
-        t.setPadding(dp(12), dp(8), dp(12), dp(8));
-        t.setBackgroundColor(0xE01C1F26);
-        t.setLayoutParams(new LinearLayout.LayoutParams(dp(480), -2));
-        t.setFocusable(true);
-        t.setOnKeyListener((v, code, ev) -> {
-            boolean down = ev.getAction() == KeyEvent.ACTION_DOWN;
-            if (code == KeyEvent.KEYCODE_DPAD_UP) {
-                if (down) exits.up();
-                return true;
-            }
-            if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_BACK) {
-                if (down) exits.down();
-                return true;
-            }
-            return false;
-        });
-        return t;
+    /** Fades the row in while one of its boxes has focus, and out otherwise. */
+    private void updateFade() {
+        boolean on = strip.getFocusedChild() != null;
+        strip.animate().alpha(on ? 1f : 0f).setDuration(200).start();
     }
 
     private View card(Item item) {
-        final FrameLayout card = new FrameLayout(activity);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(176), dp(99));
-        lp.setMarginEnd(dp(12));
+        final LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClipChildren(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(tileW + 2 * stroke, -2);
+        lp.setMarginEnd(dp(24) - 2 * stroke);
         card.setLayoutParams(lp);
         card.setFocusable(true);
         card.setClickable(true);
         card.setContentDescription(item.title + " " + item.subtitle);
-        card.setBackgroundColor(0xFF1C1F26);
+
+        // The ring sits around the rounded tile, like the one on the app bar.
+        final FrameLayout frame = new FrameLayout(activity);
+        frame.setPadding(stroke, stroke, stroke, stroke);
+        card.addView(frame, new LinearLayout.LayoutParams(tileW + 2 * stroke, tileH + 2 * stroke));
+
+        FrameLayout tile = new FrameLayout(activity);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0xFF1C1F26);
+        shape.setCornerRadius(corner);
+        tile.setBackground(shape);
+        tile.setClipToOutline(true);
+        frame.addView(tile, new FrameLayout.LayoutParams(-1, -1));
 
         ImageView art = new ImageView(activity);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        card.addView(art, new FrameLayout.LayoutParams(-1, -1));
+        tile.addView(art, new FrameLayout.LayoutParams(-1, -1));
         loadArt(item.art, art);
 
-        TextView label = new TextView(activity);
+        if (item.duration > 0 && item.position > 0) {
+            int track = tileW - 2 * corner;
+            int width = (int) (track * Math.min(1f, item.position / (float) item.duration));
+            FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(width, dp(3), Gravity.BOTTOM | Gravity.START);
+            barLp.leftMargin = corner;
+            barLp.bottomMargin = dp(6);
+            View bar = new View(activity);
+            bar.setBackgroundColor(Color.WHITE);
+            tile.addView(bar, barLp);
+        }
+
+        // Title under the box, shown only on the selected one.
+        final TextView label = new TextView(activity);
         label.setText(item.subtitle.isEmpty() ? item.title : item.title + "  " + item.subtitle);
         label.setTextColor(Color.WHITE);
-        label.setTextSize(12);
+        label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11);
+        label.getPaint().setFakeBoldText(true);
+        label.setShadowLayer(dp(4), 0, dp(1), 0xCC000000);
+        label.setGravity(Gravity.CENTER_HORIZONTAL);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
-        label.setPadding(dp(8), dp(4), dp(8), dp(8));
-        label.setBackgroundColor(0xB0000000);
-        card.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-
-        if (item.duration > 0 && item.position > 0) {
-            View bar = new View(activity);
-            bar.setBackgroundColor(0xFF22C55E);
-            int width = (int) (dp(176) * Math.min(1f, item.position / (float) item.duration));
-            card.addView(bar, new FrameLayout.LayoutParams(width, dp(3), Gravity.BOTTOM | Gravity.START));
-        }
+        label.setPadding(0, dp(6), 0, 0);
+        label.setVisibility(INVISIBLE);
+        card.addView(label, new LinearLayout.LayoutParams(-1, -2));
 
         final GradientDrawable ring = new GradientDrawable();
         ring.setColor(Color.TRANSPARENT);
-        ring.setStroke(dp(3), Color.WHITE);
+        ring.setStroke(stroke, Color.WHITE);
+        ring.setCornerRadius(corner + stroke / 2f);
         card.setOnFocusChangeListener((v, has) -> {
-            v.setForeground(has ? ring : null);
-            v.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
+            frame.setForeground(has ? ring : null);
+            frame.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
+            label.setVisibility(has ? VISIBLE : INVISIBLE);
+            ui.post(this::updateFade); // after focus has settled
         });
         card.setOnClickListener(v -> play(item));
         card.setOnKeyListener((v, code, ev) -> {
@@ -390,7 +382,7 @@ final class ContinueWatchingRow extends HorizontalScrollView {
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, o);
             o.inSampleSize = 1;
-            while (o.outWidth / (o.inSampleSize * 2) >= dp(176)) o.inSampleSize *= 2;
+            while (o.outWidth / (o.inSampleSize * 2) >= tileW) o.inSampleSize *= 2;
             o.inJustDecodeBounds = false;
             o.inPreferredConfig = Bitmap.Config.RGB_565;
             return BitmapFactory.decodeByteArray(data, 0, data.length, o);
