@@ -32,6 +32,8 @@ import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -46,6 +48,7 @@ final class ContinueWatchingRow extends HorizontalScrollView {
 
     static final String PERMISSION = "android.permission.READ_TV_LISTINGS";
     private static final Uri WATCH_NEXT = Uri.parse("content://android.media.tv/watch_next_program");
+    private static final Uri PREVIEW = Uri.parse("content://android.media.tv/preview_program");
     private static final String SOURCE_PREFIX = "com.nuvio";
     private static final int MAX_ITEMS = 20;
     private static final int MAX_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -132,13 +135,15 @@ final class ContinueWatchingRow extends HorizontalScrollView {
     void reload() {
         if (query.isShutdown()) return;
         if (activity.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) {
-            show(Collections.<Item>emptyList());
+            show(Collections.<Item>emptyList(), "TV listings access is not allowed. Allow it in Settings > Apps > "
+                    + "NextUp Launcher > Permissions.");
             return;
         }
         final ContentResolver resolver = activity.getContentResolver();
         query.execute(() -> {
             final List<Item> items = read(resolver);
-            ui.post(() -> show(items));
+            final String status = items.isEmpty() ? diagnose(resolver) : "";
+            ui.post(() -> show(items, status));
         });
     }
 
@@ -171,6 +176,28 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         return out.size() > MAX_ITEMS ? new ArrayList<>(out.subList(0, MAX_ITEMS)) : out;
     }
 
+    /** Says what the TV provider lets us see, so an empty row can be explained. */
+    private static String diagnose(ContentResolver resolver) {
+        return "No Nuvio titles found.\nWatch Next: " + count(resolver, WATCH_NEXT)
+                + "\nChannels: " + count(resolver, PREVIEW);
+    }
+
+    private static String count(ContentResolver resolver, Uri uri) {
+        try (Cursor c = resolver.query(uri, null, null, null, null)) {
+            if (c == null) return "not available on this TV";
+            int total = 0;
+            Set<String> apps = new TreeSet<>();
+            while (c.moveToNext()) {
+                total++;
+                String pkg = text(c, "package_name");
+                if (pkg != null) apps.add(pkg);
+            }
+            return total + " entries " + apps;
+        } catch (RuntimeException e) {
+            return "error " + e.getClass().getSimpleName();
+        }
+    }
+
     private static String text(Cursor c, String column) {
         int i = c.getColumnIndex(column);
         if (i < 0 || c.isNull(i)) return null;
@@ -183,22 +210,46 @@ final class ContinueWatchingRow extends HorizontalScrollView {
         return i < 0 || c.isNull(i) ? 0 : c.getLong(i);
     }
 
-    private void show(List<Item> items) {
-        StringBuilder sig = new StringBuilder();
+    private void show(List<Item> items, String status) {
+        StringBuilder sig = new StringBuilder(status);
         for (Item it : items) {
             sig.append(it.intent).append('|').append(it.position).append('|').append(it.art).append('\n');
         }
-        if (sig.toString().equals(shownSignature)) return;
+        if (sig.toString().equals(shownSignature) && hasItems()) return;
         shownSignature = sig.toString();
         View focused = strip.getFocusedChild();
         int focusIndex = focused == null ? -1 : strip.indexOfChild(focused);
         strip.removeAllViews();
         for (Item it : items) strip.addView(card(it));
+        if (items.isEmpty()) strip.addView(statusCard(status));
         applyVisibility();
         if (focusIndex >= 0) {
-            if (items.isEmpty()) exits.down();
-            else strip.getChildAt(Math.min(focusIndex, items.size() - 1)).requestFocus();
+            strip.getChildAt(Math.min(focusIndex, strip.getChildCount() - 1)).requestFocus();
         }
+    }
+
+    private View statusCard(String status) {
+        TextView t = new TextView(activity);
+        t.setText(status);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(12);
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
+        t.setBackgroundColor(0xE01C1F26);
+        t.setLayoutParams(new LinearLayout.LayoutParams(dp(480), -2));
+        t.setFocusable(true);
+        t.setOnKeyListener((v, code, ev) -> {
+            boolean down = ev.getAction() == KeyEvent.ACTION_DOWN;
+            if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                if (down) exits.up();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_BACK) {
+                if (down) exits.down();
+                return true;
+            }
+            return false;
+        });
+        return t;
     }
 
     private View card(Item item) {
